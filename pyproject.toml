@@ -1,0 +1,22 @@
+[project]
+name = "daedalus-science"
+version = "0.2.0"
+description = "Laboratório científico computacional autônomo da DAEDALUS"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "scipy>=1.11", "sympy>=1.12", "matplotlib>=3.8"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+daedalus-science = "daedalus_science.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["daedalus_science*"]
+
+[tool.setuptools.package-data]
+"daedalus_science.knowledge" = ["notes/*.md"]
