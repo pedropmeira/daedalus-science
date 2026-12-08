@@ -34,13 +34,18 @@ class Experimentalist:
                 cols[v.name] = np.exp(np.log(v.low) + u * (np.log(v.high) - np.log(v.low)))
             else:
                 cols[v.name] = v.low + u * (v.high - v.low)
-        return [{k: float(cols[k][i]) for k in cols} for i in range(n)]
+        return [problem.clip({k: float(cols[k][i]) for k in cols}) for i in range(n)]
 
     def design_exploration(self, problem, n, rng):
         return self.latin_hypercube(problem, n, rng)
 
     def design_test(self, problem, n, rng):
         return self.latin_hypercube(problem, n, rng)
+
+
+def _worst_rms(a: Attempt) -> float:
+    vals = [a.metrics.get(k, {}).get("rms", float("inf")) for k in ("test", "adversarial")]
+    return max(vals)
 
 
 # ---------------------------------------------------------------- Teórico
@@ -95,11 +100,14 @@ class Theorist:
         refuted = [a for a in history if a.verdict == "REFUTADA"]
         if not refuted:
             return None
-        base = min(refuted, key=lambda a: a.metrics.get("test", {}).get("rms", float("inf")))
+        base = min(refuted, key=_worst_rms)  # melhor hipótese = menor erro no PIOR conjunto (teste ou extremos)
         flagged = [c["variable"] for c in base.correlations if c["flagged"]]
         if not flagged:  # erro alto sem tendência clara: tenta as variáveis de maior correlação
             flagged = [c["variable"] for c in base.correlations[:2]]
-        return heuristics.best_correction(problem, base.hypothesis, flagged, X, y, tried, rng)
+        h, why = heuristics.best_correction(problem, base.hypothesis, flagged, X, y, tried, rng, base_bic=base.bic)
+        if h is None:
+            self.log.append({"event": "heuristic_no_progress", "base": base.hypothesis.expression, "detail": why})
+        return h
 
     # -- LLM
     def _propose_llm(self, problem, explore, history, knowledge, tried):

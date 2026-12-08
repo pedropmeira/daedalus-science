@@ -38,6 +38,8 @@ class InvestigationResult:
     conclusion: str
     config: dict = field(default_factory=dict)
     agent_logs: dict = field(default_factory=dict)
+    best: Attempt | None = None          # melhor aproximação (quando nenhuma lei é aceita)
+    best_benchmark: dict = field(default_factory=dict)
 
 
 def investigate(problem: Problem, llm: LLMClient | None = None, *, max_iter: int = 6, seed: int = 0,
@@ -74,7 +76,11 @@ def investigate(problem: Problem, llm: LLMClient | None = None, *, max_iter: int
     attempts: list[Attempt] = []
     accepted = None
     for it in range(1, max_iter + 1):
-        h = theorist.propose(problem, explore, attempts, knowledge, rng)
+        # Protocolo: aprende com tudo o que já foi medido (exploração + refutações anteriores);
+        # é julgada só no que nunca viu (teste + refutações novas desenhadas para ela).
+        train = Dataset("explore")
+        train.extend(explore.points + adversarial.points, np.concatenate([explore.y, adversarial.y]))
+        h = theorist.propose(problem, train, attempts, knowledge, rng)
         if h is None:
             say("[teórico] sem novas hipóteses a propor")
             break
@@ -88,7 +94,7 @@ def investigate(problem: Problem, llm: LLMClient | None = None, *, max_iter: int
             continue
 
         # ajuste apenas nos dados de exploração
-        att.fit = fit(h, explore.X(names), explore.y, consts, rng)
+        att.fit = fit(h, train.X(names), train.y, consts, rng)
         if not att.fit.success:
             att.verdict, att.reasons = "FALHA", [f"ajuste falhou: {att.fit.message}"]
             store.hypothesis(att); attempts.append(att)
@@ -102,12 +108,12 @@ def investigate(problem: Problem, llm: LLMClient | None = None, *, max_iter: int
         y_new = problem.measure(pts, rng)
         hid = store.hypothesis(att)  # registro preliminar para ligar os experimentos
         store.experiments("adversarial", pts, y_new, hypothesis_id=hid)
-        adversarial.extend(pts, y_new)
+        fresh = Dataset("adversarial", list(pts), np.asarray(y_new, float))
         att.adversarial_new = len(pts)
 
-        # previsões (sem reajuste) e diagnóstico
+        # previsões (sem reajuste) e diagnóstico: treino, teste e refutações NOVAS
         all_r, all_X = [], {n: [] for n in names}
-        for ds in (explore, test, adversarial):
+        for ds in (train, test, fresh):
             X = ds.X(names)
             r = predict(h, X, consts, att.fit.params) / ds.y - 1.0
             att.metrics[ds.kind] = error_metrics(r)
@@ -124,6 +130,7 @@ def investigate(problem: Problem, llm: LLMClient | None = None, *, max_iter: int
         store.conn.commit()
         store.event("verdict", iteration=it, verdict=att.verdict, reasons=att.reasons, metrics=att.metrics)
         attempts.append(att)
+        adversarial.extend(pts, y_new)  # a partir de agora viram dados de aprendizado
 
         params = ", ".join(f"{k}={v:.5g}" + (f" (≈{att.constants[k]})" if att.constants.get(k) else "")
                            for k, v in att.fit.params.items())
@@ -136,21 +143,34 @@ def investigate(problem: Problem, llm: LLMClient | None = None, *, max_iter: int
             break
 
     # 3) Conclusão
+    fitted = [a for a in attempts if a.fit and a.fit.success and a.metrics.get("test")]
+    best = accepted or (min(fitted, key=lambda a: max(a.metrics["test"]["rms"], a.metrics["adversarial"]["rms"]))
+                        if fitted else None)
     if accepted:
         status = "concluída"
         conclusion = (f"Lei aceita: {problem.target.name} = {accepted.hypothesis.expression} com "
                       + ", ".join(f"{k}={v:.6g}" for k, v in accepted.fit.params.items())
-                      + f". Sobreviveu a {len(adversarial)} experimentos de refutação e {len(test)} de teste.")
+                      + f". Previu sem reajuste {len(test)} experimentos de teste e {accepted.adversarial_new} "
+                      f"experimentos de refutação novos; ajustada com {len(explore) + len(adversarial) - accepted.adversarial_new} "
+                      "medições anteriores.")
     else:
         status = "inconclusiva"
         conclusion = f"Nenhuma hipótese sobreviveu à refutação em {len(attempts)} tentativas."
+        if best is not None:
+            conclusion += (f" Melhor aproximação (não aceita): H{best.iteration} = {best.hypothesis.expression}, "
+                           f"erro RMS {best.metrics['test']['rms']:.2%} no teste e máximo "
+                           f"{best.metrics['adversarial']['max']:.2%} nos extremos — útil só como estimativa.")
     say(f"\n[conclusão] {conclusion}")
 
-    # 4) Avaliação contra a lei de referência (oculta durante a investigação)
-    benchmark = evaluate_against_reference(problem, accepted, rng) if problem.reference_expression else {}
+    # 4) Avaliação contra a referência (oculta durante a investigação)
+    benchmark = evaluate_against_reference(problem, accepted, rng)
+    best_benchmark = benchmark if accepted else evaluate_against_reference(problem, best, rng)
     if benchmark:
-        say(f"[benchmark] erro máx. contra a lei de referência em {benchmark['n']} pontos novos: "
+        say(f"[benchmark] erro máx. contra a referência em {benchmark['n']} pontos novos: "
             f"{benchmark['max']:.3%} (RMS {benchmark['rms']:.3%})")
+    elif best_benchmark:
+        say(f"[benchmark] melhor aproximação vs. referência: erro máx. {best_benchmark['max']:.2%} "
+            f"(RMS {best_benchmark['rms']:.2%})")
     store.finish(status, conclusion)
 
     return InvestigationResult(problem, attempts, accepted, knowledge,
@@ -159,17 +179,26 @@ def investigate(problem: Problem, llm: LLMClient | None = None, *, max_iter: int
                                config={"backend": backend, "model": model, "seed": seed, "max_iter": max_iter,
                                        "n_explore": n_explore, "n_test": n_test,
                                        "rms_tol": critic.rms_tol, "max_tol": critic.max_tol},
-                               agent_logs={"theorist": theorist.log, "critic": critic.log})
+                               agent_logs={"theorist": theorist.log, "critic": critic.log},
+                               best=best, best_benchmark=best_benchmark)
 
 
-def evaluate_against_reference(problem: Problem, accepted: Attempt | None, rng, n: int = 400) -> dict:
-    if accepted is None:
+def evaluate_against_reference(problem: Problem, att: Attempt | None, rng, n: int = 400) -> dict:
+    """Compara a lei encontrada com a referência oculta: fórmula exata, ou a própria simulação
+    sem ruído quando o problema não tem forma fechada (reference_numeric)."""
+    numeric = getattr(problem, "reference_numeric", False)
+    if att is None or not att.fit or (not problem.reference_expression and not numeric):
         return {}
     pts = Experimentalist.latin_hypercube(problem, n, rng)
     X = {k: np.array([p[k] for p in pts]) for k in problem.input_names}
-    ref = parse_hypothesis(problem.reference_expression, problem.input_names + [c.name for c in problem.constants])
-    y_ref = predict(ref, X, problem.constant_values(), {})
-    y_hat = predict(accepted.hypothesis, X, problem.constant_values(), accepted.fit.params)
+    if problem.reference_expression:
+        ref = parse_hypothesis(problem.reference_expression, problem.input_names + [c.name for c in problem.constants])
+        y_ref = predict(ref, X, problem.constant_values(), {})
+        label = problem.reference_expression
+    else:
+        y_ref = np.array([problem.simulate_one(p) for p in pts])
+        label = "simulação numérica sem ruído (sem forma fechada)"
+    y_hat = predict(att.hypothesis, X, problem.constant_values(), att.fit.params)
     m = error_metrics(y_hat / y_ref - 1)
-    m["reference"] = problem.reference_expression
+    m["reference"] = label
     return m

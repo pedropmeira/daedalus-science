@@ -1,4 +1,4 @@
-# Daedalus Science — v0.2
+# Daedalus Science — v0.3
 
 Laboratório científico computacional autônomo da DAEDALUS. A v0 é um **primeiro
 pesquisador artificial que investiga de verdade**: recebe um problema, consulta
@@ -9,19 +9,22 @@ conclusões justificadas.
 > Nenhum veredito depende da opinião de um LLM. Toda hipótese passa por checagem
 > dimensional, ajuste, previsão fora da amostra e experimentos de refutação.
 
-## Resultado atual (modo heurístico, sem LLM)
+## Resultado atual — placar heurístico (sem LLM), 3 sementes por problema
 
-| Problema | H1 (refutada) | Lei aceita | Erro vs. lei verdadeira |
-|---|---|---|---|
-| Pêndulo não linear | `T = c0·√(L/g)` → erro de até 10% em grandes amplitudes | `T = c0·√(L/g)·(1 + c1·θ0² + c2·θ0⁴)`, c0 ≈ 2π | máx. 0,26% |
-| Dois corpos (Kepler) | `T = c0·a^(3/2)/√(G·M)` → erro de até 36% | `T = c0·a^(3/2)/√(G·(M + c1·m))`, c0 ≈ 2π, c1 ≈ 1,0007 | máx. 0,07% |
+| Problema | O que desafia | Acertos | Lei encontrada | Erro máx. vs. lei real |
+|---|---|---|---|---|
+| Pêndulo não linear | correção em série da amplitude | 3/3 | `c0·√(L/g)·(1 + c1·θ0² + c2·θ0⁴)`, c0 ≈ 2π, c1 ≈ 1/16 | 0,06% |
+| Dois corpos (Kepler) | massa total M + m | 3/3 | `c0·a^(3/2)/√(G·(M + c1·m))`, c0 ≈ 2π, c1 ≈ 1 | 0,03% |
+| Oscilador amortecido | exponencial num grupo adimensional | 3/3 | `x0·exp(c1·n·b/√(k·m))`, c1 ≈ −π/2 | 0,13% |
+| Resfriamento | estrutura aditiva + temperatura (Θ) | 3/3 | `Ta + (T0 − Ta)·exp(c0·r·t)`, c0 ≈ −1 | 0,01% |
+| Projétil com arrasto | **não tem fórmula fechada** | 0/3 (esperado) | conclui "inconclusivo" e relata a melhor aproximação | — |
 
-Com **Qwen3 8b local** (Ollama, notebook com GPU de 4 GB): pêndulo resolvido na 1ª hipótese em
-3 min; Kepler resolvido em 2 hipóteses em 8 min.
+O projétil é o controle de honestidade: o sistema não deve "descobrir" uma lei que não existe.
+Variáveis distratoras (massa do pêndulo, excentricidade da órbita) são descartadas sozinhas, e a
+lei de referência fica **oculta** dos agentes. Relatórios de exemplo em [`exemplos/`](exemplos/).
 
-Nos dois casos o sistema descartou sozinho as variáveis distratoras (massa do pêndulo,
-excentricidade da órbita). A lei de referência fica **oculta** dos agentes e só é usada
-no final, para avaliação. Relatórios completos em [`exemplos/`](exemplos/).
+Com **Qwen3 8b local** (Ollama, notebook com GPU de 4 GB), na v0.2: pêndulo resolvido na 1ª
+hipótese em 3 min; Kepler em 2 hipóteses em 8 min.
 
 ## Como cumpre os 7 critérios de sucesso
 
@@ -50,6 +53,10 @@ Problema → Conhecimento → Exploração (40 medições) + Teste (20, nunca us
 → Conclusão justificada + avaliação contra a lei de referência oculta
 ```
 
+**Protocolo de dados:** cada hipótese é ajustada com tudo o que já foi medido (exploração +
+refutações das hipóteses anteriores) e julgada só no que nunca viu: o conjunto de teste e os
+experimentos de refutação desenhados especificamente para ela.
+
 **Critério de aceitação:** erro RMS ≤ 0,5% e máximo ≤ 1,2% em teste e refutação
 (ruído de medição: 0,2%), e nenhuma tendência sistemática nos resíduos.
 
@@ -59,7 +66,7 @@ Problema → Conhecimento → Exploração (40 medições) + Teste (20, nunca us
 daedalus_science/
 ├── __main__.py            # linha de comando (list, check, run, bench)
 ├── bench.py               # placar de validação
-├── problems/              # bancadas: pendulum.py, kepler.py (base.py define a interface)
+├── problems/              # bancadas: pendulum, kepler, damped, cooling, projectile (base.py: interface)
 ├── tools/
 │   ├── expressions.py     # parser seguro (lista branca de tokens — nada é executado)
 │   ├── dimensions.py      # verificador dimensional M, L, T
@@ -69,7 +76,7 @@ daedalus_science/
 ├── llm/                   # clientes Ollama, Anthropic e compatível com OpenAI (só urllib)
 ├── knowledge/             # notas locais + busca no arXiv
 └── core/                  # loop.py (ciclo), store.py (registro), report.py (relatório)
-tests/                     # 32 testes (simuladores, segurança, dimensão, ponta a ponta, LLM/Ollama simulados, placar)
+tests/                     # 41 testes (simuladores, segurança, dimensão, heurística, ponta a ponta, LLM/Ollama simulados, placar)
 exemplos/                  # relatórios gerados pela v0
 ```
 
@@ -83,7 +90,8 @@ Dê um duplo clique; cada script grava um log `*_log.txt` na pasta.
 | `testar_qwen.bat` | Confere o Ollama, baixa o `qwen3:8b` se faltar e testa a conexão |
 | `rodar_qwen.bat` / `rodar_qwen_kepler.bat` | Uma investigação com o Qwen3 (pêndulo / Kepler) |
 | `placar_heuristico.bat` | Placar completo no modo heurístico (segundos) |
-| `placar_qwen.bat` | Placar completo com o Qwen3 (30–60 min) |
+| `placar_qwen.bat` | Placar completo com o Qwen3 (pode levar 1–2 h com 5 problemas) |
+| `salvar_versao.bat` | Roda os testes e, se tudo passar, faz commit e envia ao GitHub |
 
 ## Placar de validação
 
@@ -103,7 +111,7 @@ para saber se cada mudança melhorou ou piorou o desempenho.
 python -m venv .venv
 # Windows: .venv\Scripts\activate    |  Linux/Mac: source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest -q                  # deve passar 32 testes
+python -m pytest -q                  # deve passar 41 testes
 ```
 
 ## Uso
@@ -187,7 +195,21 @@ Surgiram de falhas reais observadas com o Qwen3 e ficam cobertos por testes:
   o veredito diz "forma certa, falta uma constante ≈ 2·π" e o laboratório testa a forma com uma constante livre.
 - **Reparo dimensional:** se a fórmula não fecha a unidade, o laboratório tenta fechá-la com potências
   das constantes conhecidas (ex.: × G^(−1/2)). Nunca acrescenta variáveis.
-- **Heurística de reserva:** quando o LLM falha 3 vezes, a heurística parte da melhor hipótese até ali.
+- **Heurística de reserva:** quando o LLM falha 3 vezes, a heurística parte da melhor hipótese até ali
+  (menor erro no pior conjunto: teste ou extremos).
+
+## Como a heurística funciona (sem LLM)
+
+Usa só ferramentas gerais do físico, sem conhecer nenhum problema:
+
+1. **Lei de potência com unidade garantida:** regressão log-log restrita pela análise dimensional;
+   ângulos ficam de fora (entram por funções trigonométricas).
+2. **Grupos adimensionais (teorema Pi):** para cada variável suspeita, o menor produto adimensional
+   que a contém — ex.: b/√(k·m), c·v0²/(m·g), r·t.
+3. **Famílias de correção** sobre esses grupos, escolhidas por BIC: séries, exponenciais, racionais,
+   trigonométricas, substituição v → v + c·w e relaxação "equilíbrio + (inicial − equilíbrio)·f".
+4. **Melhora mínima exigida (ΔBIC ≥ 10).** Se nada melhora, para e diz que a família de funções
+   não contém a lei — em vez de empilhar correções inúteis.
 
 ## Segurança e honestidade científica
 
@@ -210,9 +232,8 @@ Surgiram de falhas reais observadas com o Qwen3 e ficam cobertos por testes:
 ## Próximos passos sugeridos
 
 1. Rodar com `--backend ollama` (Qwen3) e comparar com o heurístico: número de hipóteses, erro final, tempo.
-2. Novas bancadas com resposta conhecida: oscilador amortecido, lançamento com arrasto,
-   difusão (EDP), e uma bancada de matemática (sequências inteiras / identidades testáveis
-   por força bruta).
+2. Bancada de matemática: conjecturas sobre sequências inteiras e identidades combinatórias,
+   verificáveis por força bruta, com tentativa de demonstração simbólica.
 3. Pedir ao Teórico a **derivação simbólica** da lei aceita (ex.: série de c1, c2 do pêndulo)
    e conferi-la com SymPy — primeiro passo rumo à validação formal (Lean 4).
 4. Modo "problema aberto": lei de referência ausente, e o sistema escolhe qual bancada investigar.

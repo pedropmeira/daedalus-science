@@ -20,7 +20,8 @@ from .core.report import write_report
 from .problems import REGISTRY, get_problem
 
 FIELDS = ["data", "versao", "backend", "modelo", "problema", "semente", "aceita", "hipoteses",
-          "origem_aceita", "erro_max_vs_referencia", "segundos", "rejeicoes_llm", "reparos_llm", "lei"]
+          "origem_aceita", "erro_max_vs_referencia", "segundos", "rejeicoes_llm", "reparos_llm", "lei",
+          "melhor_aproximacao_erro_max"]
 
 
 def run_bench(llm, problems: list[str], seeds: list[int], runs_dir: Path, max_iter: int = 6,
@@ -48,12 +49,14 @@ def run_bench(llm, problems: list[str], seeds: list[int], runs_dir: Path, max_it
                 "segundos": round(dt, 1),
                 "rejeicoes_llm": sum(e["event"] in ("llm_invalid", "llm_dimension_error", "llm_duplicate") for e in events),
                 "reparos_llm": sum(e["event"] == "dimension_repaired" for e in events),
-                "lei": acc.hypothesis.expression if acc else "",
+                "lei": acc.hypothesis.expression if acc else (res.best.hypothesis.expression if res.best else ""),
+                "melhor_aproximacao_erro_max": round(res.best_benchmark["max"], 6) if res.best_benchmark else "",
             }
             rows.append(row)
             if verbose:
                 ok = "✅" if acc else "❌"
-                err = f"{row['erro_max_vs_referencia']:.3%}" if acc else "—"
+                err = (f"{row['erro_max_vs_referencia']:.3%}" if acc else
+                       f"— (melhor aprox. {row['melhor_aproximacao_erro_max']:.1%})" if row["melhor_aproximacao_erro_max"] != "" else "—")
                 print(f"         {ok} {row['hipoteses']} hipótese(s) · erro máx {err} · {dt:.0f} s", flush=True)
     write_outputs(rows, runs_dir)
     return rows
@@ -99,7 +102,8 @@ def write_outputs(rows: list[dict], runs_dir: Path) -> Path:
           "| Problema | Semente | Resultado | Hipóteses | Origem da lei | Erro máx | Tempo | Rejeições LLM | Reparos |",
           "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        err = f"{r['erro_max_vs_referencia']:.3%}" if r["aceita"] else "—"
+        err = (f"{r['erro_max_vs_referencia']:.3%}" if r["aceita"] else
+               f"— (melhor aprox. {r['melhor_aproximacao_erro_max']:.1%})" if r["melhor_aproximacao_erro_max"] != "" else "—")
         L.append(f"| {r['problema']} | {r['semente']} | {'✅' if r['aceita'] else '❌'} | {r['hipoteses']} | "
                  f"{r['origem_aceita'] or '—'} | {err} | {r['segundos']:.0f} s | {r['rejeicoes_llm']} | {r['reparos_llm']} |")
     path = runs_dir / f"placar_{datetime.now():%Y%m%d-%H%M%S}_{r0['backend']}.md"

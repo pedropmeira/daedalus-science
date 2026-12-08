@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 COLORS = {"explore": "#4C6EF5", "test": "#12B886", "adversarial": "#F03E3E"}
-LABELS = {"explore": "exploração (ajuste)", "test": "teste (fora da amostra)", "adversarial": "refutação (extremos)"}
+LABELS = {"explore": "treino (ajuste)", "test": "teste (fora da amostra)", "adversarial": "refutação nova (extremos)"}
 
 
 def residual_figure(att, problem, path):
@@ -71,9 +71,12 @@ def write_report(res) -> str:
 
     d = res.datasets
     L.append("## 3. Experimentos\n")
-    L.append(f"- Exploração (usados no ajuste): **{len(d['explore'])}**")
+    L.append(f"- Exploração: **{len(d['explore'])}**")
     L.append(f"- Teste fora da amostra (nunca usados no ajuste): **{len(d['test'])}**")
-    L.append(f"- Refutação, desenhados pelo crítico (cumulativos): **{len(d['adversarial'])}**\n")
+    L.append(f"- Refutação, desenhados pelo crítico: **{len(d['adversarial'])}** no total\n")
+    L.append("Protocolo: cada hipótese é ajustada com tudo o que já foi medido (exploração + refutações "
+             "das hipóteses anteriores) e julgada só no que nunca viu: o conjunto de teste e os experimentos "
+             "de refutação desenhados para ela.\n")
 
     L.append("## 4. Hipóteses\n")
     L.append("| # | Hipótese | Origem | Dimensão | RMS teste | RMS refutação | Máx refutação | Veredito |")
@@ -118,9 +121,11 @@ def write_report(res) -> str:
             + (f"As hipóteses anteriores ({', '.join('H%d' % a.iteration for a in refuted)}) foram descartadas "
                "pelos motivos listados na seção 4." if refuted else "") + "\n")
 
-    if res.benchmark:
-        b = res.benchmark
+    b = res.benchmark or getattr(res, "best_benchmark", {})
+    if b:
         L.append("## 6. Avaliação contra a lei de referência (benchmark)\n")
+        if not res.benchmark:
+            L.append(f"Nenhuma lei foi aceita; avaliada a **melhor aproximação** (H{res.best.iteration}).\n")
         L.append("A lei de referência ficou **oculta** dos agentes durante toda a investigação; ela só é usada aqui.\n")
         L.append(f"- Referência: `{b['reference']}`")
         L.append(f"- {b['n']} pontos novos sem ruído: erro RMS {b['rms']:.3%}, erro máximo {b['max']:.3%}\n")

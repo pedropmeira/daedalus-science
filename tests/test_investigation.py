@@ -106,7 +106,7 @@ def test_dimension_repair_refuses_without_constants():
 
 def test_bench_writes_scoreboard(tmp_path):
     from daedalus_science.bench import run_bench, summarize
-    rows = run_bench(None, ["pendulum", "kepler"], [0], tmp_path, verbose=False)
+    rows = run_bench(None, ["pendulum", "kepler"], [0], tmp_path, verbose=False)  # rápidos
     assert all(r["aceita"] for r in rows)
     s = summarize(rows)
     assert [x["taxa"] for x in s] == [1.0, 1.0]

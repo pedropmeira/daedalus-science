@@ -14,11 +14,12 @@ from fractions import Fraction
 
 import numpy as np
 
-BASE_DIMS = ("M", "L", "T")  # massa, comprimento, tempo
+BASE_DIMS = ("M", "L", "T", "Θ")  # massa, comprimento, tempo, temperatura
+NDIM = len(BASE_DIMS)
 
 
-def dims(M=0, L=0, T=0) -> tuple[Fraction, Fraction, Fraction]:
-    return (Fraction(M), Fraction(L), Fraction(T))
+def dims(M=0, L=0, T=0, Th=0) -> tuple:
+    return (Fraction(M), Fraction(L), Fraction(T), Fraction(Th))
 
 
 DIMENSIONLESS = dims()
@@ -33,6 +34,7 @@ class Variable:
     low: float = 0.0
     high: float = 0.0
     log_sample: bool = False  # amostrar em escala log (faixas de várias ordens de grandeza)
+    integer: bool = False     # variável discreta (ex.: número de ciclos): o instrumento só aceita inteiros
 
     def public(self) -> dict:
         return {
@@ -41,6 +43,7 @@ class Variable:
             "dimension": format_dims(self.dimension),
             "description": self.description,
             "range": [self.low, self.high],
+            **({"integer": True} if self.integer else {}),
         }
 
 
@@ -113,7 +116,8 @@ class Problem:
         out = {}
         for v in self.inputs:
             val = float(x.get(v.name, (v.low + v.high) / 2))
-            out[v.name] = min(max(val, v.low), v.high)
+            val = min(max(val, v.low), v.high)
+            out[v.name] = float(round(val)) if v.integer else val
         return out
 
     def measure(self, points: list[dict], rng: np.random.Generator) -> np.ndarray:

@@ -1,6 +1,7 @@
 """Ajuste de parâmetros livres e avaliação de hipóteses contra dados."""
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -74,7 +75,9 @@ def fit(h: Hypothesis, X: dict, y: np.ndarray, constants: dict, rng: np.random.G
     best = None
     for x0 in starts:
         try:
-            res = least_squares(resid, x0, method="lm", max_nfev=4000)
+            with warnings.catch_warnings():  # exponenciais podem estourar durante a busca: são descartadas
+                warnings.simplefilter("ignore", RuntimeWarning)
+                res = least_squares(resid, x0, method="lm", max_nfev=4000)
         except Exception:
             continue
         if best is None or res.cost < best.cost:
